@@ -1,0 +1,171 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SegmentBehavior {
+  DYNAMIC // Rule-based, automatically re-evaluated
+  STATIC // Manual/Snapshot, never changes automatically
+}
+
+enum SegmentType {
+  VIP
+  ACTIVE
+  RISK_GROUP
+  NEW_USER
+  PROMOTIONAL
+}
+
+enum RuleField {
+  TOTAL_SPENT
+  LAST_TRANSACTION_DATE
+  COUNTRY
+  SEGMENT_TYPE
+}
+
+enum RuleOperator {
+  GT // Greater Than
+  LT // Less Than
+  EQ // Equals
+  CONTAINS // Contains
+  IN_SEGMENT
+}
+
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum DeltaOperation {
+  ADDED
+  REMOVED
+}
+
+model Client {
+  id                  String              @id @default(uuid())
+  name                String
+  email               String?             @unique
+  memberships         SegmentMembership[]
+  membershipHistories MembershipHistory[]
+  transactions        Transaction[]
+  stats               ClientStats?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ClientStats {
+  clientId String @id // Uses clientId as Primary Key (1-to-1)
+  client   Client @relation(fields: [clientId], references: [id])
+
+  totalSpent          Decimal   @default(0) @db.Decimal(12, 2)
+  lastTransactionDate DateTime?
+  transactionCount    Int       @default(0)
+
+  updatedAt DateTime @updatedAt
+
+  @@index([lastTransactionDate, totalSpent])
+}
+
+model Transaction {
+  id        String   @id @default(uuid())
+  clientId  String
+  amount    Decimal  @db.Decimal(10, 2)
+  currency  String   @default("GEL")
+  createdAt DateTime @default(now())
+
+  client Client @relation(fields: [clientId], references: [id])
+
+  @@index([clientId])
+  @@index([createdAt])
+}
+
+model Segment {
+  id   String      @id @default(uuid())
+  name String      @unique
+  type SegmentType @unique
+
+  // Structured Rules
+  rules        SegmentRule[]
+  behavior     SegmentBehavior     @default(DYNAMIC)
+  // For the "Cascade" requirement:
+  // Segments that this segment depends on
+  dependencies SegmentDependency[] @relation("child")
+  // Segments that depend on this one
+  dependents   SegmentDependency[] @relation("parent")
+
+  memberships         SegmentMembership[]
+  membershipHistories MembershipHistory[]
+}
+
+model SegmentRule {
+  id        String  @id @default(uuid())
+  segmentId String
+  segment   Segment @relation(fields: [segmentId], references: [id])
+
+  field    RuleField
+  operator RuleOperator
+
+  // Stored as string, but casted by the Processor based on 'field'
+  value String
+}
+
+model SegmentDependency {
+  id              String @id @default(uuid())
+  parentSegmentId String // The segment being used as a filter (e.g., Segment A)
+  childSegmentId  String // The segment that has the filter (e.g., Segment B)
+
+  parent Segment @relation("parent", fields: [parentSegmentId], references: [id])
+  child  Segment @relation("child", fields: [childSegmentId], references: [id])
+}
+
+model SegmentMembership {
+  id        String   @id @default(uuid())
+  clientId  String
+  segmentId String
+  createdAt DateTime @default(now())
+
+  client  Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  segment Segment @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, segmentId])
+  @@index([clientId])
+  @@index([segmentId])
+}
+
+model MembershipHistory {
+  id        String         @id @default(uuid())
+  clientId  String
+  segmentId String
+  operation DeltaOperation /// ADDED or REMOVED
+  createdAt DateTime       @default(now())
+
+  client  Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  segment Segment @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+
+  @@index([segmentId])
+  @@index([createdAt])
+}
+
+enum OUTBOX_EVENT_TYPE {
+  TRANSACTION_RECEIVED
+  SEGMENT_UPDATED
+  CLIENT_UPDATED
+  MEMBERSHIP_CHANGED
+}
+
+model Outbox {
+  id        String            @id @default(uuid())
+  type      OUTBOX_EVENT_TYPE
+  payload   Json /// Associated event payload
+  status    OutboxStatus      @default(PENDING)
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@index([status, createdAt])
+}

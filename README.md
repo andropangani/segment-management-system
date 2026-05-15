@@ -1,0 +1,334 @@
+# Optio Drift - Dynamic Segmentation Engine
+
+## 📖 Task Description
+
+Optio Drift is a dynamic, rule-based segmentation engine capable of evaluating user behavior (like transactions) in real-time. The core objective is to assign users to specific business segments (e.g., _VIP_, _Active_, _Risk Group_) based on complex, configurable criteria.
+
+Crucially, the system supports **cascading dependencies**—meaning if a user loses their qualification for the "Active" segment, they must automatically also be evaluated for and consequently removed from the "VIP" segment if "VIP" depends on "Active". The app is engineered to be highly performant, handling thousands of transactions per second, utilizing asynchronous background processing, and reliably syncing state without blocking the user's API requests.
+
+---
+
+## 🏗 Architectural Decisions
+
+### 1. The Microservices & Outbox Pattern
+
+**Decision:** Divide the application into bounded contexts (`Core-Service` and `Engine-Service`) and use the **Transactional Outbox Pattern** to communicate between them.
+**Trade-offs & Alternatives:**
+
+- _Alternative 1: Direct API Calls._ The Core service could directly call the Engine service. **Trade-off:** High coupling, and if the Engine service goes down, the transaction fails or the evaluation is lost forever.
+- _Alternative 2: Two-Phase Commit (2PC) with Kafka/RabbitMQ._ Directly writing to an event bus. **Trade-off:** Requires complex 2PC to ensure the database transaction and the message queue write both succeed or fail together.
+- _Chosen Approach (Outbox + BullMQ):_ We wrap the user's transaction and an `Outbox` event in a single Prisma PostgreSQL transaction. A highly optimized Poller (fetching 1000 items/sec) picks up these pending events and pushes them to Redis/BullMQ. **Why?** It guarantees 100% atomicity—an evaluation is never lost, and the HTTP response resolves instantly in < 5ms.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant API as Core Service
+    participant DB as PostgreSQL
+    participant P as Outbox Poller
+    participant Redis as Redis (BullMQ)
+    participant E as Engine Service
+
+    C->>API: POST /transactions (amount: 5000)
+    activate API
+    API->>DB: Transaction { Insert Tx, Upsert Stats, Insert Outbox }
+    DB-->>API: Success
+    API-->>C: 201 Created (Instant Response)
+    deactivate API
+
+    loop Every 1 Second
+        P->>DB: Fetch PENDING Outbox logs (max 1000)
+        P->>Redis: Bulk Add jobs to evaluation-queue
+        P->>DB: Mark Outbox logs as SENT
+    end
+
+    Redis->>E: Process evaluation job
+    activate E
+    E->>DB: Evaluate Rules & Dependencies
+    alt Is Qualified
+        E->>DB: Upsert Segment Membership
+        E->>Redis: Trigger Cascade for Child Segments
+    end
+    deactivate E
+```
+
+### 2. Evaluator & Cascade Logic
+
+**Decision:** Segments and their rules are loaded from the database at runtime. Cascade triggers flow strictly "downwards" (Parent -> Child).
+**Why?** Hardcoding logic requires deployments. Storing rules dynamically allows operators to create loops. To prevent infinite loops or redundant upstream reads, state strictly propagates to dependents only.
+
+### 3. Chronological Time-based Rules (O(1) Sweeper)
+
+**Decision:** Handle time-based rules (e.g., "Active if transaction in last 30 days") via a **Relative Time Sweeper**.
+**Trade-offs:** We cannot evaluate time passively. We have to actively sweep. If we loop through 50,000 customers every 10 seconds, the app crashes. Instead, the `SweeperService` executes highly indexed targeted SQL queries looking _only_ for clients mathematically crossing the threshold offsets whose membership state hasn't updated yet.
+
+---
+
+## 🚀 Getting Started (Setup Instructions)
+
+### Prerequisites
+
+- Node.js (v18+)
+- Docker & Docker Compose (for PostgreSQL & Redis)
+- `npm` (Preferred package manager)
+
+### 1. Install Dependencies
+
+```bash
+npm install
+```
+
+### 2. Start Infrastructure
+
+Spin up the PostgreSQL database and Redis instance using Docker Compose:
+
+```bash
+npm run infrastructure:dev
+```
+
+### 3. Setup Database & Seed Initial Segments
+
+Run migrations to structure the database, and seed the standard initial segments (`Active`, `VIP`, `Risk Group`).
+
+```bash
+npx prisma migrate dev
+npx prisma db seed
+```
+
+_(Wait, where does `npx prisma db seed` point? It inherently points to `prisma/seeds/init-segments.ts` via package.json!)_
+
+### 4. Start All Microservices
+
+Launch the Core, Engine, and Gateway services concurrently:
+
+```bash
+npm run start:dev:all
+```
+
+---
+
+## ⚙️ How It Works (Testing the Project)
+
+### Creating a Transaction
+
+You can create a transaction for a client containing an amount. The system will update their state asynchronously.
+
+**POST** `http://localhost:3000/clients/{clientId}/transactions`
+
+```json
+{
+  "amount": 5000,
+  "currency": "GEL"
+}
+```
+
+_Note: Supplying a negative amount will act as a refund and appropriately downgrade segments if the new total falls below required thresholds._
+
+### Dynamic Segment Dependencies
+
+- **Active:** Requires a recent transaction.
+- **VIP:** Requires `totalSpent > 10000` **AND** the client must be in the `Active` segment.
+- If a user loses their `Active` status, the engine's cascade logic will automatically strip them from the `VIP` segment too.
+
+### Visualizing Queues
+
+Monitor live queue processing via BullBoard:
+**URL:** `http://localhost:3002/admin/queues`
+
+---
+
+## ⚡ Load Testing & Stress Testing
+
+### 1. Seed 50,000 Dummy Users
+
+We provide a standalone seed script using `createMany` batching that generates 50,000 distinct clients smoothly without memory-overflows.
+
+```bash
+npx ts-node prisma/seeds/stress-50k.ts
+```
+
+### 2. Run the k6 Load Test
+
+Make sure your app (`npm run start:dev:all`) is running.
+
+If you have `k6` installed locally:
+
+```bash
+npm run test:stress
+```
+
+**Run via Docker (No k6 install needed):**
+
+```bash
+npm run test:stress:docker
+```
+
+_Varies loads across 200 concurrent users dynamically adding and subtracting funds triggering wild cascade evaluations._
+
+---
+
+## 🎨 Frontend - React Application
+
+The `react-app/` folder contains a modern React 18 frontend for managing segments and monitoring real-time updates.
+
+### Technology Stack
+
+- **React 18** - UI framework
+- **TypeScript** - Type safety
+- **React Router v7** - Client-side routing
+- **Tailwind CSS** - Dark-themed styling
+- **Framer Motion** - Smooth animations
+- **Axios** - HTTP client
+- **Socket.io Client** - Real-time communication
+- **Lucide React** - SVG icons
+- **Vite** - Lightning-fast build tool
+
+### Frontend Features
+
+#### 📊 Segments Management
+
+- **Segments Page**: View all segments with real-time member counts, search & filter
+- **Create Segment**: Define segment name, type (VIP, ACTIVE, RISK_GROUP, etc.), behavior (DYNAMIC/STATIC), and custom evaluation rules
+- **Edit Segment**: Modify rules with field-based operators (GT, LT, EQ, CONTAINS, IN_SEGMENT)
+- **Type Safety**: Prevents duplicate segment types at UI, API, and database levels
+
+#### 👥 Clients Dashboard
+
+- **Paginated Client List**: Browse all users with pagination (20 per page)
+- **Client Statistics**: View client ID, name, last transaction date, and total spent
+- **Real-time Updates**: Automatic refreshes via Socket.io
+
+#### 💻 Stress Testing Console
+
+- **Manual Transactions**: Send individual transactions for specific clients
+- **Bulk Generation**: Create hundreds/thousands of transactions to stress test the system
+- **Live Segment Watcher**: Monitor segment membership changes in real-time
+- **Transaction Control**: Adjust transaction amounts and client selection on-the-fly
+
+### Frontend Setup
+
+#### Installation
+
+```bash
+cd react-app
+npm install
+# or
+yarn install
+```
+
+#### Development
+
+```bash
+npm run dev
+```
+
+The app will start at `http://localhost:5173`
+
+#### Production Build
+
+```bash
+npm run build
+```
+
+Compiled output goes to `dist/`
+
+#### Preview Production Build
+
+```bash
+npm run preview
+```
+
+### Frontend Architecture
+
+**Project Structure:**
+
+```
+react-app/
+├── src/
+│   ├── App.tsx              # Main routing & layout
+│   ├── pages/
+│   │   ├── SegmentsPage.tsx        # Segment list view
+│   │   ├── CreateSegmentPage.tsx   # Segment creation
+│   │   ├── EditSegmentPage.tsx     # Segment editing
+│   │   ├── ClientsPage.tsx         # Clients list with pagination
+│   │   └── DashboardPage.tsx       # Stress testing dashboard
+│   ├── components/          # Reusable components
+│   ├── index.css            # Global styles
+│   └── main.tsx             # Entry point
+├── package.json
+├── tailwind.config.js
+├── tsconfig.json
+└── vite.config.ts
+```
+
+**Key Features:**
+
+- Page-based routing with React Router
+- Functional components with React Hooks (useState, useEffect)
+- Dark theme with Tailwind CSS (Indigo + dark slate)
+- Real-time Socket.io integration for segment updates
+- Framer Motion animations for smooth UX
+- Form validation with custom field handling
+- Date formatting and conditional input types
+
+### API Endpoints Used
+
+**Core Service** (`http://localhost:3000`):
+
+- `GET /segments` - Fetch all segments
+- `GET /segments/:id` - Fetch segment details
+- `POST /segments` - Create new segment
+- `PUT /segments/:id/rules` - Update segment rules
+- `GET /clients?page=1&pageSize=20` - Paginated clients list
+- `POST /transactions` - Create transactions
+
+**Gateway Service** (`http://localhost:3001`):
+
+- Socket.io connection for real-time updates
+- Event: `segment_updated` - Broadcast segment changes
+
+### Running Frontend + Backend Together
+
+After starting the backend (`npm run start:dev:all` from api folder):
+
+```bash
+# In another terminal
+cd react-app
+npm run dev
+```
+
+Now you have:
+
+- API running on `http://localhost:3000`
+- Gateway (Socket.io) on `http://localhost:3001`
+- Frontend on `http://localhost:5173`
+- BullBoard admin on `http://localhost:3002/admin/queues`
+
+### Common Frontend Tasks
+
+**Add a new page:**
+
+1. Create component in `src/pages/`
+2. Import & add route in `App.tsx`
+3. Add navigation link in sidebar
+
+**Add a new component:**
+
+1. Create in `src/components/`
+2. Export and use in pages
+
+**Update styling:**
+
+- Uses Tailwind CSS with dark theme
+- Primary color: `indigo-500`/`indigo-600`
+- Update `tailwind.config.js` for custom theme changes
+
+### Troubleshooting Frontend
+
+| Issue                         | Solution                                       |
+| ----------------------------- | ---------------------------------------------- |
+| Port 5173 in use              | Change port in `vite.config.ts`                |
+| API connection errors         | Verify backend running on `3000`               |
+| Real-time updates not working | Check Gateway service on port `3001`           |
+| Build errors                  | Clear `node_modules` and `dist/`, reinstall    |
+| Styling looks wrong           | Run `npm run build` to regenerate Tailwind CSS |
+

@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "declaration": true,
+    "removeComments": true,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "allowSyntheticDefaultImports": true,
+    "target": "es2021",
+    "sourceMap": true,
+    "outDir": "./dist",
+    "baseUrl": "./",
+    "incremental": true,
+    "skipLibCheck": true,
+    "strictNullChecks": false,
+    "noImplicitAny": false,
+    "strictBindCallApply": false,
+    "forceConsistentCasingInFileNames": false,
+    "types": ["node"],
+    "paths": {
+      "@optio/database": ["libs/database/src"],
+      "@optio/database/*": ["libs/database/src/*"],
+      "@optio/shared": ["libs/shared"],
+      "@optio/shared/*": ["libs/shared/*"]
+    }
+  },
+  "include": ["apps/**/*.ts", "libs/**/*.ts"]
+}
