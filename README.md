@@ -8,6 +8,44 @@ Crucially, the system supports **cascading dependencies**—meaning if a user lo
 
 ---
 
+## 🎮 Using the Application
+
+### 🚀 Quickest Start with Docker
+
+The fastest way to get the system running is using Docker Compose:
+
+```bash
+docker compose up
+```
+
+This will start all services (Core, Engine, Gateway) and the React application.
+
+- **Frontend:** http://localhost:5173
+- **Core API:** http://localhost:3000
+- **Gateway (WS):** http://localhost:3002
+
+### 🏗 Initializing Data
+
+1. **Seed Clients:** Navigate to the **Clients Page** and click the button to seed the initial 50k users. This populates the database for testing.
+2. **Seed Segments:** Go to the **Segments Page**. Initially, there are 3 predefined segments. If they are missing, use the seed button to initialize them.
+   - **Active Segment:** The base segment for user participation.
+   - **VIP Segment:** Has a **dependency** on the **Active segment**. A user cannot be VIP without first being Active.
+   - **Risk Segment:** An independent segment for monitoring potential churn.
+
+### ⚙️ Managing Segments & Rules
+
+- On the **Segments Page**, you can create new segments or edit existing ones.
+- **Rule Management:** To move users into the **Risk segment**, try editing its rule (e.g., changing the "last transaction date" criteria). The system will automatically re-evaluate users and update memberships.
+- **Creating Dependencies:** To make Segment B a dependency for Segment A, add a rule to Segment A with the field `SEGMENT TYPE`, the operator `IN_SEGMENT`, and set the `TARGET VALUE` to the name of the dependency segment (e.g., "ACTIVE"), as shown in the UI.
+
+### 📈 Monitoring & Stress Testing
+
+- Navigate to the **Stress Console**.
+- **Live Updates:** Press the **"Connect Stream"** button to establish a WebSocket connection. You will see real-time segment membership changes as transactions occur.
+- **Stress Test:** To see the engine in action with live data updates, activate the stream and then trigger **20k+ transactions** using the stress test button. You'll observe the UI updating instantly as the background engine processes the load.
+
+---
+
 ## 🏗 Architectural Decisions
 
 ### 1. The Microservices & Outbox Pattern
@@ -71,10 +109,6 @@ sequenceDiagram
 **Decision:** Processing rule changes for thousands of existing segment members asynchronously using the Outbox pattern.
 **Trade-offs:** Directly looping over `segmentMembership` mapping across massive user bases blocks the HTTP HTTP response handling rule updates, and ties up the database with a heavy synchronous transaction causing potential UI timeouts.
 Instead, updating a rule inside the `Core-Service` writes a lightweight `SEGMENT_RULES_UPDATED` event to the Outbox. The background Evaluation Processor (`Engine-Service`) natively adopts this event, executing high-speed cursor-based pagination (batches of 500 rows). It then generates `CLIENT_UPDATED` queue jobs directly inside BullMQ. This process successfully keeps operations completely disconnected from the event loop and user UI, enabling flawless updates to huge user segments!
-
----
-
-## 🚀 Getting Started (Setup Instructions)
 
 ### Prerequisites
 
