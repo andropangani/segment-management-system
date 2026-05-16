@@ -28,4 +28,9 @@ export class SegmentsController {
   async updateSegmentRules(@Param('id') id: string, @Body() data: UpdateRulesDto) {
     return this.segmentsService.updateRules(id, data.rules);
   }
+
+  @Post('seed/initial')
+  async seedInitialData() {
+    return this.segmentsService.seedInitialSegments();
+  }
 }

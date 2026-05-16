@@ -6,15 +6,21 @@ COPY package*.json ./
 COPY tsconfig*.json nest-cli.json ./
 RUN npm install
 
-COPY apps/core-service ./apps/core-service
+COPY prisma ./prisma
+RUN npx prisma generate
+
+COPY apps ./apps
 COPY libs ./libs
 
 RUN npm run build core-service
 
 FROM node:20-alpine
+RUN apk add --no-cache openssl
 WORKDIR /usr/src/app
 COPY --from=builder /usr/src/app/package*.json ./
 COPY --from=builder /usr/src/app/node_modules ./node_modules
 COPY --from=builder /usr/src/app/dist ./dist
+COPY --from=builder /usr/src/app/prisma ./prisma
+COPY --from=builder /usr/src/app/tsconfig*.json ./
 
-CMD ["node", "dist/apps/core-service/main.js"]
+CMD ["node", "dist/apps/core-service/src/main.js"]

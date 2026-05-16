@@ -18,7 +18,7 @@ interface Segment {
   type: string;
 }
 
-export const Dashboard: React.FC = () => {
+export const StressConsole: React.FC = () => {
   const [clientId, setClientId] = useState('');
   const [connectedClientId, setConnectedClientId] = useState('');
   const [events, setEvents] = useState<SegmentEvent[]>([]);
@@ -66,7 +66,11 @@ export const Dashboard: React.FC = () => {
       });
 
       newSocket.on('segment_updated', (data: SegmentEvent) => {
-        setEvents((prev) => [data, ...prev]);
+        setEvents((prev) => {
+          // Only keep the most recent 200 events to prevent massive re-renders and memory leaks
+          const newEvents = [data, ...prev];
+          return newEvents.length > 200 ? newEvents.slice(0, 200) : newEvents;
+        });
       });
 
       setSocket(newSocket);
@@ -111,8 +115,7 @@ export const Dashboard: React.FC = () => {
     setIsManualLoading(true);
     try {
       await axios.post(`http://localhost:3000/clients/${manualClientId}/transactions`, { amount: Number(manualAmount) });
-      setManualAmount('');
-      setManualClientId('');
+      // Keep the values persisted instead of clearing them
     } catch (err) {
       console.error(err);
     } finally {
@@ -245,7 +248,7 @@ export const Dashboard: React.FC = () => {
       <div className="bg-[#111111] rounded-xl shadow-lg border border-slate-800/80 overflow-hidden flex flex-col">
         <div className="px-6 py-4 border-b border-slate-800/80 flex items-center justify-between bg-[#0f0f0f]">
           <h2 className="text-sm font-medium text-slate-300 uppercase tracking-wide">Live Event Log</h2>
-          <div className="text-xs font-mono text-slate-500">{events.length} events intercepted</div>
+          <div className="text-xs font-mono text-slate-500">Showing latest {events.length} events</div>
         </div>
 
         <div className="h-[400px] overflow-y-auto p-4 bg-[#0a0a0a] relative">
@@ -261,7 +264,7 @@ export const Dashboard: React.FC = () => {
                   .filter((ev) => !clientId || ev.clientId === clientId)
                   .map((ev, idx) => (
                     <motion.div
-                      key={idx}
+                      key={`${ev.clientId}-${ev.segmentId}-${ev.timestamp}-${idx}`}
                       initial={{ opacity: 0, x: -10 }}
                       animate={{ opacity: 1, x: 0 }}
                       className="bg-[#141414] border border-slate-800/80 p-3 rounded-lg flex flex-wrap justify-between items-center text-sm shadow-sm"

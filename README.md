@@ -1,8 +1,8 @@
-# Optio Drift - Dynamic Segmentation Engine
+# Dynamic Segmentation Engine
 
 ## 📖 Task Description
 
-Optio Drift is a dynamic, rule-based segmentation engine capable of evaluating user behavior (like transactions) in real-time. The core objective is to assign users to specific business segments (e.g., _VIP_, _Active_, _Risk Group_) based on complex, configurable criteria.
+This is rule-based segmentation engine capable of evaluating user behavior (like transactions) in real-time. The core objective is to assign users to specific business segments (e.g., _VIP_, _Active_, _Risk Group_) based on complex, configurable criteria.
 
 Crucially, the system supports **cascading dependencies**—meaning if a user loses their qualification for the "Active" segment, they must automatically also be evaluated for and consequently removed from the "VIP" segment if "VIP" depends on "Active". The app is engineered to be highly performant, handling thousands of transactions per second, utilizing asynchronous background processing, and reliably syncing state without blocking the user's API requests.
 
@@ -21,34 +21,39 @@ Crucially, the system supports **cascading dependencies**—meaning if a user lo
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant API as Core Service
+    participant C as Client App
+    participant Core as Core Service
     participant DB as PostgreSQL
-    participant P as Outbox Poller
-    participant Redis as Redis (BullMQ)
-    participant E as Engine Service
+    participant Poller as Outbox Poller
+    participant Redis as Redis (BullMQ / PubSub)
+    participant Engine as Engine Service
+    participant WS as Gateway Service
 
-    C->>API: POST /transactions (amount: 5000)
-    activate API
-    API->>DB: Transaction { Insert Tx, Upsert Stats, Insert Outbox }
-    DB-->>API: Success
-    API-->>C: 201 Created (Instant Response)
-    deactivate API
+    C->>Core: POST /transactions
+    activate Core
+    Core->>DB: TX { Insert Transaction, Upsert ClientStats, Insert Outbox }
+    DB-->>Core: Success
+    Core-->>C: 201 Created (Instant Response)
+    deactivate Core
 
-    loop Every 1 Second
-        P->>DB: Fetch PENDING Outbox logs (max 1000)
-        P->>Redis: Bulk Add jobs to evaluation-queue
-        P->>DB: Mark Outbox logs as SENT
+    loop Background Polling
+        Poller->>DB: Fetch PENDING Outbox logs
+        Poller->>Redis: Bulk add jobs to evaluation-queue
+        Poller->>DB: Mark Outbox logs as SENT
     end
 
-    Redis->>E: Process evaluation job
-    activate E
-    E->>DB: Evaluate Rules & Dependencies
-    alt Is Qualified
-        E->>DB: Upsert Segment Membership
-        E->>Redis: Trigger Cascade for Child Segments
+    Redis->>Engine: Process evaluation job
+    activate Engine
+    Engine->>DB: Load Client & Segment Rules
+    Engine->>Engine: Evaluate rules (e.g., TotalSpent > 10k)
+    alt Membership changed
+        Engine->>DB: TX { Upsert Membership, Insert History, Insert Outbox }
+        Engine->>Redis: Emit 'segment_updated' event (Redis-Emitter)
+        Redis->>WS: PubSub Broadcast
+        WS-->>C: WebSocket Event (Live Console Update)
+        Engine->>Redis: Add job to evaluation-queue (Cascade Dependents)
     end
-    deactivate E
+    deactivate Engine
 ```
 
 ### 2. Evaluator & Cascade Logic
@@ -61,6 +66,12 @@ sequenceDiagram
 **Decision:** Handle time-based rules (e.g., "Active if transaction in last 30 days") via a **Relative Time Sweeper**.
 **Trade-offs:** We cannot evaluate time passively. We have to actively sweep. If we loop through 50,000 customers every 10 seconds, the app crashes. Instead, the `SweeperService` executes highly indexed targeted SQL queries looking _only_ for clients mathematically crossing the threshold offsets whose membership state hasn't updated yet.
 
+### 4. Event-Driven Segment Rule Updates
+
+**Decision:** Processing rule changes for thousands of existing segment members asynchronously using the Outbox pattern.
+**Trade-offs:** Directly looping over `segmentMembership` mapping across massive user bases blocks the HTTP HTTP response handling rule updates, and ties up the database with a heavy synchronous transaction causing potential UI timeouts.
+Instead, updating a rule inside the `Core-Service` writes a lightweight `SEGMENT_RULES_UPDATED` event to the Outbox. The background Evaluation Processor (`Engine-Service`) natively adopts this event, executing high-speed cursor-based pagination (batches of 500 rows). It then generates `CLIENT_UPDATED` queue jobs directly inside BullMQ. This process successfully keeps operations completely disconnected from the event loop and user UI, enabling flawless updates to huge user segments!
+
 ---
 
 ## 🚀 Getting Started (Setup Instructions)
@@ -71,38 +82,115 @@ sequenceDiagram
 - Docker & Docker Compose (for PostgreSQL & Redis)
 - `npm` (Preferred package manager)
 
-### 1. Install Dependencies
+### Option 1: Quick Start with Docker (Recommended)
+
+The root-level `docker-compose.yml` orchestrates the entire stack—database, all microservices, and the frontend.
+
+#### Step 1: Build and Start Everything
 
 ```bash
+# From the root directory
+docker compose up --build
+```
+
+This will:
+
+- ✅ Spin up PostgreSQL & Redis
+- ✅ Build and start Core, Engine, and Gateway services
+- ✅ Build and start the React frontend
+- ✅ Run all on a shared network
+
+#### Step 2: Run Migrations & Seed Data
+
+Open a new terminal and run:
+
+```bash
+docker compose exec core-service npx prisma migrate deploy
+docker compose exec core-service npx prisma db seed
+```
+
+#### Step 3: Access the Application
+
+Once all services are healthy:
+
+- **Frontend**: `http://localhost:5173`
+- **Core API**: `http://localhost:3000`
+- **Gateway (WebSocket)**: `http://localhost:3001`
+- **BullBoard Admin**: `http://localhost:3002/admin/queues`
+
+#### Stopping Everything
+
+```bash
+docker compose down
+```
+
+---
+
+### Option 2: Local Development (Manual Setup)
+
+If you prefer running services locally for faster development:
+
+#### Prerequisites
+
+- Node.js (v18+)
+- Docker (for just PostgreSQL & Redis, or use local Postgres/Redis)
+- `npm` (Preferred package manager)
+
+#### Step 1: Start Infrastructure
+
+From the `api/` folder, spin up only the database and cache layers:
+
+```bash
+cd api
+docker compose up postgres redis
+```
+
+_(This starts only PostgreSQL and Redis without the microservices.)_
+
+#### Step 2: Install Dependencies
+
+```bash
+cd api
+npm install
+cd ../react-app
 npm install
 ```
 
-### 2. Start Infrastructure
+#### Step 3: Setup Database & Seed Initial Segments
 
-Spin up the PostgreSQL database and Redis instance using Docker Compose:
-
-```bash
-npm run infrastructure:dev
-```
-
-### 3. Setup Database & Seed Initial Segments
-
-Run migrations to structure the database, and seed the standard initial segments (`Active`, `VIP`, `Risk Group`).
+Run migrations and seed data:
 
 ```bash
+cd api
 npx prisma migrate dev
 npx prisma db seed
 ```
 
-_(Wait, where does `npx prisma db seed` point? It inherently points to `prisma/seeds/init-segments.ts` via package.json!)_
+#### Step 4: Start Backend Services
 
-### 4. Start All Microservices
-
-Launch the Core, Engine, and Gateway services concurrently:
+From the `api/` folder, launch all microservices:
 
 ```bash
+cd api
 npm run start:dev:all
 ```
+
+This starts:
+
+- Core Service on port 3000
+- Engine Service (background)
+- Gateway Service on port 3001
+
+#### Step 5: Start Frontend
+
+In another terminal:
+
+```bash
+cd react-app
+npm run dev
+```
+
+Frontend will be available at `http://localhost:5173`
 
 ---
 

@@ -14,6 +14,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - optio-network
 
   redis:
     image: redis:7-alpine
@@ -24,10 +26,25 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - optio-network
+
+  prisma-migrate:
+    build:
+      context: ./api
+      dockerfile: Dockerfile.core
+    environment:
+      - DATABASE_URL=postgresql://root:password@postgres:5432/optiodrift?schema=public
+    command: sh -c "npx prisma migrate deploy && npx prisma db seed"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - optio-network
 
   core-service:
     build:
-      context: .
+      context: ./api
       dockerfile: Dockerfile.core
     ports:
       - "3000:3000"
@@ -40,10 +57,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      prisma-migrate:
+        condition: service_completed_successfully
+    networks:
+      - optio-network
 
   engine-service:
     build:
-      context: .
+      context: ./api
       dockerfile: Dockerfile.engine
     environment:
       - DATABASE_URL=postgresql://root:password@postgres:5432/optiodrift?schema=public
@@ -54,14 +75,19 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      prisma-migrate:
+        condition: service_completed_successfully
+    networks:
+      - optio-network
 
   gateway-service:
     build:
-      context: .
+      context: ./api
       dockerfile: Dockerfile.gateway
     ports:
       - "3001:3001"
     environment:
+      - DATABASE_URL=postgresql://root:password@postgres:5432/optiodrift?schema=public
       - REDIS_HOST=redis
       - REDIS_PORT=6379
     depends_on:
@@ -69,7 +95,30 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      prisma-migrate:
+        condition: service_completed_successfully
+    networks:
+      - optio-network
+
+  react-app:
+    build:
+      context: ./react-app
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    depends_on:
+      - core-service
+      - gateway-service
+    environment:
+      - VITE_API_URL=http://localhost:3000
+      - VITE_WS_URL=http://localhost:3001
+    networks:
+      - optio-network
 
 volumes:
   pgdata:
+
+networks:
+  optio-network:
+    driver: bridge
 

@@ -3,6 +3,9 @@ import { PrismaClient, SegmentBehavior, RuleField, RuleOperator, SegmentType } f
 const prisma = new PrismaClient();
 
 async function main() {
+  const now = new Date();
+  const riskGroupTime = new Date(now.getTime() + 10 * 60 * 1000);
+
   await prisma.$transaction(async (tx) => {
     // 1. Create a Test Client
     const client = await tx.client.create({
@@ -23,7 +26,7 @@ async function main() {
             {
               field: RuleField.LAST_TRANSACTION_DATE,
               operator: RuleOperator.GT,
-              value: 'RELATIVE:-2592000000', // -30 days in milliseconds
+              value: now.toISOString(),
             },
           ],
         },
@@ -72,7 +75,7 @@ async function main() {
             {
               field: RuleField.LAST_TRANSACTION_DATE,
               operator: RuleOperator.LT,
-              value: 'RELATIVE:-30000', // -30 seconds in milliseconds
+              value: riskGroupTime.toISOString(),
             },
           ],
         },

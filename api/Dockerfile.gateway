@@ -6,15 +6,19 @@ COPY package*.json ./
 COPY tsconfig*.json nest-cli.json ./
 RUN npm install
 
-COPY apps/gateway-service ./apps/gateway-service
+COPY prisma ./prisma
+RUN npx prisma generate
+
+COPY apps ./apps
 COPY libs ./libs
 
 RUN npm run build gateway-service
 
 FROM node:20-alpine
+RUN apk add --no-cache openssl
 WORKDIR /usr/src/app
 COPY --from=builder /usr/src/app/package*.json ./
 COPY --from=builder /usr/src/app/node_modules ./node_modules
 COPY --from=builder /usr/src/app/dist ./dist
 
-CMD ["node", "dist/apps/gateway-service/main.js"]
+CMD ["node", "dist/apps/gateway-service/src/main.js"]

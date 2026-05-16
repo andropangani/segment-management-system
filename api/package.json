@@ -11,8 +11,8 @@
     "start:dev:core": "nest start core-service --watch",
     "start:dev:engine": "nest start engine-service --watch",
     "start:dev:gateway": "nest start gateway-service --watch",
-    "start:dev:all": "concurrently -c \"cyan,magenta,yellow,green\" -n \"core,engine,gateway,frontend\" \"npm run start:dev:core\" \"npm run start:dev:engine\" \"npm run start:dev:gateway\" \"npm run start:dev:frontend\" \"npm run infrastructure:dev\"",
-    "infrastructure:dev": "docker compose up -d postgres redis",
+    "start:dev:all": "npm run infrastructure:dev && npx prisma migrate deploy && concurrently -c \"cyan,magenta,yellow\" -n \"core,engine,gateway\" \"npm run start:dev:core\" \"npm run start:dev:engine\" \"npm run start:dev:gateway\"",
+    "infrastructure:dev": "docker compose -f ../docker-compose.yml up -d --wait postgres redis",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test:stress": "k6 run test-scripts/load-test.js",
     "test:stress:docker": "docker run --rm -i --network host -v \"$PWD/test-scripts:/test-scripts\" grafana/k6 run /test-scripts/load-test.js"

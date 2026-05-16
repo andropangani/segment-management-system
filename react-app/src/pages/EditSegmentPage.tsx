@@ -4,6 +4,29 @@ import axios from 'axios';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, Save, Plus, Trash2, Tag, Database, Activity } from 'lucide-react';
 
+// Create a cache for memoization
+const utcFormatterCache = new Map<string, string>();
+
+// Helper function to strip timezone offset and format as pure UTC
+const stripTimezoneOffset = (dateString: string): string => {
+  if (!dateString) return '';
+  // Check cache first
+  if (utcFormatterCache.has(dateString)) {
+    return utcFormatterCache.get(dateString)!;
+  }
+  // Remove timezone offset (Z, +XX:XX, -XX:XX)
+  const result = dateString.replace(/([+-]\d{2}:\d{2}|Z)$/, '').replace('T', ' ').trim();
+  utcFormatterCache.set(dateString, result);
+  return result;
+};
+
+// Helper function to format date in UTC
+const formatUTC = (dateString: string): string => {
+  if (!dateString) return '';
+  const cleaned = stripTimezoneOffset(dateString);
+  return cleaned;
+};
+
 interface Rule {
   id?: string;
   field: string;
@@ -197,7 +220,18 @@ export const EditSegmentPage: React.FC = () => {
                 </div>
 
                 <div className="flex-1 w-full">
-                  <label className="block text-[10px] uppercase tracking-wider font-semibold text-slate-500 mb-1.5">Target Value</label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-[10px] uppercase tracking-wider font-semibold text-slate-500">
+                      Target Value
+                      {rule.field === 'LAST_TRANSACTION_DATE' && <span className="text-indigo-400 ml-1 font-normal">(UTC)</span>}
+                    </label>
+                    {rule.field === 'LAST_TRANSACTION_DATE' && rule.value && (
+                      <div className="flex items-center gap-2 px-2 py-0.5 bg-indigo-500/10 border border-indigo-500/20 rounded text-[9px] text-indigo-300 font-mono whitespace-nowrap">
+                        <span className="text-indigo-500">→</span>
+                        <span>{rule.value}</span>
+                      </div>
+                    )}
+                  </div>
                   {rule.field === 'SEGMENT_TYPE' ? (
                     <select
                       value={rule.value}
@@ -212,7 +246,14 @@ export const EditSegmentPage: React.FC = () => {
                       type="text"
                       value={rule.value}
                       onChange={(e) => updateRule(idx, 'value', e.target.value)}
-                      placeholder="e.g. 1000 or VIP"
+                      onBlur={(e) => {
+                        if (rule.field === 'LAST_TRANSACTION_DATE' && e.target.value) {
+                          const cleaned = stripTimezoneOffset(e.target.value);
+                          updateRule(idx, 'value', cleaned);
+                        }
+                      }}
+                      title={rule.field === 'LAST_TRANSACTION_DATE' && rule.value ? `${rule.value} UTC+00:00` : ''}
+                      placeholder={rule.field === 'LAST_TRANSACTION_DATE' ? 'YYYY-MM-DD HH:MM:SS' : 'e.g. 1000 or VIP'}
                       className="w-full bg-[#0a0a0a] border border-slate-800 rounded-md px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
                     />
                   )}

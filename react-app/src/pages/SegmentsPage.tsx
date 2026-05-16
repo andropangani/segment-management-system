@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
 import { io, Socket } from 'socket.io-client';
-import { Users, Search, Tag, Filter, TrendingUp, Edit2, Plus } from 'lucide-react';
+import { Users, Search, Tag, Filter, TrendingUp, Edit2, Plus, Sprout } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 
@@ -20,6 +20,7 @@ export const SegmentsPage: React.FC = () => {
   const [socket, setSocket] = useState<Socket | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [isSeeding, setIsSeeding] = useState(false);
 
   // 1. Fetch initial snapshot from REST API
   const fetchSegments = async () => {
@@ -31,6 +32,20 @@ export const SegmentsPage: React.FC = () => {
       console.error('Failed to fetch segments:', error);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  // Seed initial segments
+  const handleSeedData = async () => {
+    setIsSeeding(true);
+    try {
+      await axios.post('http://localhost:3000/segments/seed/initial');
+      // Refresh segments after seeding
+      await fetchSegments();
+    } catch (error) {
+      console.error('Failed to seed segments:', error);
+    } finally {
+      setIsSeeding(false);
     }
   };
 
@@ -108,6 +123,14 @@ export const SegmentsPage: React.FC = () => {
             <Filter size={16} className="text-slate-500" />
             <span>{segments.length} matching</span>
           </div>
+          <button
+            onClick={handleSeedData}
+            disabled={isSeeding}
+            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-600/50 disabled:cursor-not-allowed text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors shadow-lg shadow-emerald-500/20 whitespace-nowrap"
+          >
+            <Sprout size={16} />
+            {isSeeding ? 'Seeding...' : 'Seed Data'}
+          </button>
           <button
             onClick={() => navigate('/segments/create')}
             className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors shadow-lg shadow-indigo-500/20 whitespace-nowrap"

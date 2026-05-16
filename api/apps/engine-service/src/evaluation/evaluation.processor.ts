@@ -28,12 +28,49 @@ export class EvaluationProcessor extends WorkerHost {
   async process(job: Job<any, any, string>): Promise<any> {
     if (job.name === OUTBOX_EVENT_TYPE.TRANSACTION_RECEIVED || job.name === OUTBOX_EVENT_TYPE.CLIENT_UPDATED) {
       await this.handleEvaluation(job);
+    } else if (job.name === OUTBOX_EVENT_TYPE.SEGMENT_RULES_UPDATED) {
+      await this.handleSegmentRulesUpdated(job);
     }
+  }
+
+  private async handleSegmentRulesUpdated(job: Job) {
+    const { segmentId } = job.data;
+    this.logger.log(`[QUEUE] Processing SEGMENT_RULES_UPDATED for segment ${segmentId}...`);
+
+    let lastId: string | undefined = undefined;
+    let hasMore = true;
+
+    while (hasMore) {
+      const memberships = await this.db.segmentMembership.findMany({
+        where: { segmentId },
+        select: { id: true, clientId: true },
+        take: 500,
+        skip: lastId ? 1 : 0,
+        ...(lastId ? { cursor: { id: lastId } } : {}),
+        orderBy: { id: 'asc' }
+      });
+
+      if (memberships.length === 0) {
+        hasMore = false;
+        break;
+      }
+
+      // Add them directly to the BullMQ evaluation queue
+      const jobs = memberships.map((m) => ({
+        name: OUTBOX_EVENT_TYPE.CLIENT_UPDATED,
+        data: { clientId: m.clientId, targetSegmentId: segmentId, timestamp: new Date() }
+      }));
+      await this.evalQueue.addBulk(jobs);
+
+      lastId = memberships[memberships.length - 1].id;
+    }
+
+    this.logger.log(`[QUEUE] Finished pushing client evaluations for segment ${segmentId}.`);
   }
 
   async handleEvaluation(job: Job<ClientEvaluationPayload>) {
     const { clientId, targetSegmentId } = job.data;
-    this.logger.debug(`* 1 * -> Starting evaluation for client ${clientId} with target segment ${targetSegmentId || 'ALL'}`);
+    // this.logger.debug(`* 1 * -> Starting evaluation for client ${clientId} with target segment ${targetSegmentId || 'ALL'}`);
     const client = await this.db.client.findUnique({
       where: { id: clientId },
       include: { stats: true },
@@ -111,7 +148,7 @@ export class EvaluationProcessor extends WorkerHost {
 
     });
 
-    this.logger.log(`* !!! * client ${clientId} ${operation}`);
+    // this.logger.log(`* !!! * client ${clientId} ${operation}`);
 
     // Also emit broadly to the admin dashboard
     this.io.to(`admin_dashboard`).emit('segment_updated', {
@@ -133,7 +170,7 @@ export class EvaluationProcessor extends WorkerHost {
 
     return rules.every((rule) => {
       // Type-safe field resolution
-      this.logger.debug(`Evaluating rule for client ${client.id}: Field=${rule.field}, Operator=${rule.operator}, Value=${rule.value}`);
+      // this.logger.debug(`Evaluating rule for client ${client.id}: Field=${rule.field}, Operator=${rule.operator}, Value=${rule.value}`);
       switch (rule.field) {
         case RuleField.TOTAL_SPENT:
           const totalSpent = client.stats?.totalSpent ? Number(client.stats.totalSpent.toString()) : 0;
@@ -193,7 +230,7 @@ export class EvaluationProcessor extends WorkerHost {
       });
     }
 
-    this.logger.debug(`Triggered cascade for client ${clientId} due to segment ${segmentId} change. Affected segments: ${dependencies.length}`);
+    // this.logger.debug(`Triggered cascade for client ${clientId} due to segment ${segmentId} change. Affected segments: ${dependencies.length}`);
   }
 
   private async getClientMembershipSet(clientId: string): Promise<Set<SegmentType>> {

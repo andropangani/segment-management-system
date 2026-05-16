@@ -17,7 +17,6 @@ export class SweeperService {
   // Runs every 5 seconds to accurately check dynamic time-based rules
   @Cron('*/5 * * * * *')
   async sweepTimeBasedRules() {
-    this.logger.debug('Running time-based sweep...');
 
     // Find all dynamic segments with time-based rules
     const segments = await this.db.segment.findMany({
@@ -36,19 +35,22 @@ export class SweeperService {
 
       let targetDate: Date;
 
-      // If the value is a pure number (e.g., "-30000"), treat it as a relative offset from NOW
-      const numericValue = parseInt(timeRule.value, 10);
+      // Check if the value is a pure numeric string (e.g., Unix timestamp in milliseconds)
+      const numericValue = Number(timeRule.value);
       if (!isNaN(numericValue) && numericValue.toString() === timeRule.value) {
-        targetDate = new Date(Date.now() + numericValue);
+        targetDate = new Date(numericValue);
       } else {
-        // Otherwise, treat it as a fixed absolute date calendar string
-        targetDate = new Date(timeRule.value);
-
-        // If it's an invalid date, skip to prevent crashing
-        if (isNaN(targetDate.getTime())) continue;
+        // Parse it as a raw date string, appending 'Z' to force it to treat the input
+        // exactly as standard GMT/UTC time, ignoring any local server timezone shifts.
+        const dateString = timeRule.value.endsWith('Z') ? timeRule.value : `${timeRule.value}Z`;
+        targetDate = new Date(dateString);
       }
 
+      // If it's an invalid date, skip to prevent crashing
+      if (isNaN(targetDate.getTime())) continue;
+
       // We only fetch clients whose state is OUT OF SYNC with the segment to keep it O(1) performance.
+
       if (timeRule.operator === 'LT') {
         // Condition: lastTx < targetDate
         // OUT OF SYNC: lastTx < targetDate AND client is NOT in segment
@@ -62,7 +64,7 @@ export class SweeperService {
               NOT: { memberships: { some: { segmentId: segment.id } } },
             },
           },
-          select: { clientId: true },
+          select: { clientId: true, lastTransactionDate: true },
           take: 500, // Batch limit to prevent memory spikes
         });
 
@@ -74,11 +76,12 @@ export class SweeperService {
               memberships: { some: { segmentId: segment.id } },
             },
           },
-          select: { clientId: true },
+          select: { clientId: true, lastTransactionDate: true },
           take: 500,
         });
 
-        this.enqueueUpdates([...clientsToAdd, ...clientsToRemove], segment.id);
+        const clientsToUpdate = [...clientsToAdd, ...clientsToRemove];
+        this.enqueueUpdates(clientsToUpdate, segment.id);
       } else if (timeRule.operator === 'GT') {
         // Condition: lastTx > targetDate
         // OUT OF SYNC: lastTx > targetDate AND client is NOT in segment
@@ -107,6 +110,7 @@ export class SweeperService {
           select: { clientId: true },
           take: 500,
         });
+
 
         this.enqueueUpdates([...clientsToAdd, ...clientsToRemove], segment.id);
       }

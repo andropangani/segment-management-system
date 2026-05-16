@@ -1,10 +1,11 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, NavLink } from 'react-router-dom';
 import { SegmentsPage } from './pages/SegmentsPage';
-import { Dashboard as DashboardPage } from './pages/DashboardPage';
+import { StressConsole as DashboardPage, StressConsole } from './pages/StressConsole';
 import { EditSegmentPage } from './pages/EditSegmentPage';
 import { CreateSegmentPage } from './pages/CreateSegmentPage';
 import { ClientsPage } from './pages/ClientsPage';
+import { ClientInfoPage } from './pages/ClientInfoPage';
 import { Layers, ActivitySquare, LayoutDashboard, Settings, Users } from 'lucide-react';
 
 const NavItem = ({ to, icon: Icon, children }: { to: string, icon: any, children: React.ReactNode }) => {
@@ -48,7 +49,7 @@ function App() {
             <nav className="space-y-1">
               <NavItem to="/segments" icon={Layers}>Segments</NavItem>
               <NavItem to="/clients" icon={Users}>Clients</NavItem>
-              <NavItem to="/dashboard" icon={LayoutDashboard}>Live & Stress Console</NavItem>
+              <NavItem to="/stress-console" icon={LayoutDashboard}>Live & Stress Console</NavItem>
             </nav>
 
             <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider mt-8 mb-2 px-3">
@@ -80,7 +81,8 @@ function App() {
               <Route path="/segments/create" element={<CreateSegmentPage />} />
               <Route path="/segments/:id/edit" element={<EditSegmentPage />} />
               <Route path="/clients" element={<ClientsPage />} />
-              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/clients/:id" element={<ClientInfoPage />} />
+              <Route path="/stress-console" element={<StressConsole />} />
             </Routes>
           </div>
         </main>
