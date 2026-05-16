@@ -40,29 +40,31 @@ export class EvaluationProcessor extends WorkerHost {
     let lastId: string | undefined = undefined;
     let hasMore = true;
 
+    // We must evaluate ALL clients in the system against the new rules,
+    // not just the existing memberships. This ensures new people who now
+    // qualify are added, and members who no longer qualify are removed.
     while (hasMore) {
-      const memberships = await this.db.segmentMembership.findMany({
-        where: { segmentId },
-        select: { id: true, clientId: true },
+      const clients = await this.db.client.findMany({
+        select: { id: true },
         take: 500,
         skip: lastId ? 1 : 0,
         ...(lastId ? { cursor: { id: lastId } } : {}),
         orderBy: { id: 'asc' }
       });
 
-      if (memberships.length === 0) {
+      if (clients.length === 0) {
         hasMore = false;
         break;
       }
 
       // Add them directly to the BullMQ evaluation queue
-      const jobs = memberships.map((m) => ({
+      const jobs = clients.map((c) => ({
         name: OUTBOX_EVENT_TYPE.CLIENT_UPDATED,
-        data: { clientId: m.clientId, targetSegmentId: segmentId, timestamp: new Date() }
+        data: { clientId: c.id, targetSegmentId: segmentId, timestamp: new Date() }
       }));
       await this.evalQueue.addBulk(jobs);
 
-      lastId = memberships[memberships.length - 1].id;
+      lastId = clients[clients.length - 1].id;
     }
 
     this.logger.log(`[QUEUE] Finished pushing client evaluations for segment ${segmentId}.`);
