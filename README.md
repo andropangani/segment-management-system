@@ -96,8 +96,19 @@ sequenceDiagram
 
 ### 2. Evaluator & Cascade Logic
 
-**Decision:** Segments and their rules are loaded from the database at runtime. Cascade triggers flow strictly "downwards" (Parent -> Child).
-**Why?** Hardcoding logic requires deployments. Storing rules dynamically allows operators to create loops. To prevent infinite loops or redundant upstream reads, state strictly propagates to dependents only.
+**Decision:** Segments and their rules are loaded from the database at runtime. Cascade triggers flow strictly "downwards" (**Parent → Child**).
+**Why?** Hardcoding logic requires deployments. Storing rules dynamically allows operators to configure complex hierarchies (e.g., *VIP* depends on *Active*) without code changes. To prevent infinite recursion and redundant processing, the system is designed as a Directed Acyclic Graph (DAG) where a change in a Parent segment (the dependency) triggers a re-evaluation of its Children (the dependents), but never vice-versa.
+
+#### ⚙️ How Cascading Works (Step-by-Step)
+For example, if **Segment A (VIP)** depends on **Segment B (Active)**:
+
+1.  **State Change Detection**: The Engine processes a transaction and determines a user is no longer eligible for **Segment B**.
+2.  **Removal & Trigger**: The user is removed from **Segment B** in the database. Because a membership change occurred, the system immediately calls `triggerCascade(segmentB.id)`.
+3.  **Identifying Dependents**: The system queries the `SegmentDependency` table for all segments where B is the parent. It finds **Segment A**.
+4.  **Asynchronous Queuing**: A new high-priority job is added to the BullMQ evaluation queue: `{ clientId, targetSegmentId: segmentA }`.
+5.  **Re-Evaluation**: When the worker picks up the job for **Segment A**, it performs a fresh lookup of the user's memberships.
+6.  **Rule Failure**: Since the user was removed from **Segment B** in Step 2, the `IN_SEGMENT` rule for Segment A now fails.
+7.  **Automatic Cleanup**: The user is removed from **Segment A** automatically, maintaining the integrity of the dependency hierarchy.
 
 ### 3. Chronological Time-based Rules (O(1) Sweeper)
 
